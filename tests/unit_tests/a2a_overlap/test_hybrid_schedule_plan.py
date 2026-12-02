@@ -116,7 +116,8 @@ def test_hybrid_ep_overlap_accepts_uniform_headwise_cp(static_cp_size, runtime_c
 @pytest.mark.parametrize(
     "config_overrides, message",
     [
-        (dict(cuda_graph_impl="full_iteration"), "does not support CUDA graphs"),
+        (dict(cuda_graph_impl="transformer_engine"), "supports only cuda_graph_impl"),
+        (dict(cuda_graph_impl="local"), "supports only cuda_graph_impl"),
         (dict(enable_mhc_connections=True), "does not support enable_mhc_connections"),
         (dict(moe_shortcut_connection=True), "moe_shortcut_connection"),
         (dict(recompute_granularity="full"), "recompute_granularity='full'"),
@@ -126,6 +127,11 @@ def test_hybrid_ep_overlap_rejects_unsupported_features(config_overrides, messag
     """Direct overlap callables must not bypass CUDA graphs or residual wrappers."""
     with pytest.raises(ValueError, match=message):
         validate_overlap_schedule(_overlap_model_stub(**config_overrides))
+
+
+def test_hybrid_ep_overlap_accepts_full_iteration_cuda_graph():
+    """A full-iteration graph captures the overlapped schedule as a whole."""
+    validate_overlap_schedule(_overlap_model_stub(cuda_graph_impl="full_iteration"))
 
 
 @pytest.mark.parametrize("wide_on_model", [False, True])

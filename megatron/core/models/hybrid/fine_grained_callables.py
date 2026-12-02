@@ -105,10 +105,10 @@ def validate_overlap_schedule(model):
     config = model.config
     if model._has_custom_layers:
         raise ValueError("Custom hybrid layers do not support overlap_moe_expert_parallel_comm.")
-    if config.cuda_graph_impl != "none":
+    if config.cuda_graph_impl not in ("none", "full_iteration"):
         raise ValueError(
-            "overlap_moe_expert_parallel_comm with HybridModel does not support CUDA graphs "
-            "yet. Set cuda_graph_impl='none'."
+            "overlap_moe_expert_parallel_comm with HybridModel supports only "
+            "cuda_graph_impl='none' or 'full_iteration'."
         )
     if config.enable_mhc_connections or config.moe_shortcut_connection:
         raise ValueError(
