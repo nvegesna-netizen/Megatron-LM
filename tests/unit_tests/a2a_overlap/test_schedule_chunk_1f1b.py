@@ -128,6 +128,7 @@ def run_two_chunk_parity(
     late_pp_recv_events=None,
     late_pp_recv_sleep_cycles=20_000_000,
     post_process=True,
+    reordered_sum_prefix=None,
 ):
     """Assert the a2a overlap schedule and the reference forward give the same grads.
 
@@ -145,6 +146,10 @@ def run_two_chunk_parity(
     ran on is appended to the list, and with ``late_pp_recv_events`` (a list) a timing event
     recorded when each gradient becomes ready. ``post_process=False`` builds stages without
     the output layer, like every pipeline stage but the last.
+
+    Gradients of parameters under ``reordered_sum_prefix`` are checked by relative error
+    instead of bitwise: a layer shared across MTP depths gets one backward call per depth,
+    so its bf16 gradient sums round in another order than the reference's single backward.
     """
     assert len(layers) == 2, "the 1F1B pattern below is written for exactly two chunks"
 
@@ -223,6 +228,14 @@ def run_two_chunk_parity(
 
         # compare results
         for i in range(len(ref_captures)):
+            if reordered_sum_prefix is not None:
+                for name in [n for n in ref_captures[i] if n.startswith(reordered_sum_prefix)]:
+                    expected, actual = ref_captures[i].pop(name), a2a_captures[i].pop(name)
+                    assert (actual is None) == (expected is None), name
+                    if expected is not None:
+                        diff = actual.float() - expected.float()
+                        relative = diff.norm() / expected.float().norm().clamp_min(1e-12)
+                        assert relative < 1e-2, (name, relative.item(), diff.abs().max().item())
             comp_res = compare_captures(ref_captures[i], a2a_captures[i], True, True)
             assert comp_res[0], f"[rank {torch.distributed.get_rank()}] {comp_res[1]}"
 
@@ -700,7 +713,11 @@ class TestA2AOverlap:
                 assert len({id(depth_plan.layer) for depth_plan in depth_plans}) == 1
 
         run_two_chunk_parity(
-            [2, 1], extra_kwargs, microbatches=2, on_plans_built=one_plan_per_depth
+            [2, 1],
+            extra_kwargs,
+            microbatches=2,
+            on_plans_built=one_plan_per_depth,
+            reordered_sum_prefix="mtp.layers.0.",
         )
 
     def _run_full_recompute_parity(
