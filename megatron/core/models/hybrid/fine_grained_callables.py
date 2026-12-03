@@ -207,7 +207,8 @@ def hybrid_mtp_schedule_groups(mtp):
     from megatron.core.models.common.fine_grained_callables import wrap_mtp_layer_callables
 
     groups = []
-    for mtp_layer in mtp.layers:
+    # A repeated layer gets a group, with its own callables and state, for every depth.
+    for mtp_layer in mtp.depth_layers():
         stack = mtp_layer.mtp_model_layer
         layers = tuple(stack.layers)
         forward, backward_dw, is_moe, num_local_experts = build_hybrid_stack_callables(

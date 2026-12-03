@@ -36,6 +36,7 @@ from megatron.core.transformer.multi_token_prediction import (
     process_mtp_loss,
 )
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
+from megatron.core.transformer.transformer_config import repeated_mtp_overlap_conflicts
 from megatron.core.utils import (
     WrappedTensor,
     deprecate_inference_params,
@@ -453,11 +454,13 @@ class HybridModel(LanguageModule, GraphableMegatronModule):
                 for layer_config in mtp_overlap_configs
             )
         ):
-            raise ValueError(
-                "Hybrid MTP with mtp_use_repeated_layer and more than one depth does not "
-                "support overlap_moe_expert_parallel_comm: the schedule builds one plan per "
-                "MTP layer module, so a shared layer would run only one depth."
-            )
+            conflicts = repeated_mtp_overlap_conflicts(self.config)
+            if conflicts:
+                raise ValueError(
+                    "Hybrid MTP with mtp_use_repeated_layer and more than one depth does not "
+                    f"support {', '.join(conflicts)} with overlap_moe_expert_parallel_comm: "
+                    "every depth's schedule group calls the same shared modules."
+                )
         if self.config.freeze_base_model_for_mtp and self.mtp_num_depths < 1:
             raise ValueError(
                 "freeze_base_model_for_mtp requires the HybridModel architecture "

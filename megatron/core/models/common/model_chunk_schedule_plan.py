@@ -682,7 +682,7 @@ class TransformerModelChunkSchedulePlan(AbstractSchedulePlan):
                 `output_processor`.
             decoder_layer_groups: Model-supplied schedule slots over the decoder layers.
             mtp_layer_groups: Model-supplied schedule slots, one per MTP depth, in depth
-                order. Defaults to ``model.mtp.layers``.
+                order. Defaults to ``model.mtp.depth_layers()``.
 
         Returns:
             The model chunk schedule plan.
@@ -746,7 +746,8 @@ class TransformerModelChunkSchedulePlan(AbstractSchedulePlan):
         if mtp_layer_groups is not None:
             self._build_layer_schedule_plan(mtp_layer_groups, get_comp_stream, get_comm_stream)
         elif mtp is not None:
-            self._build_layer_schedule_plan(mtp.layers, get_comp_stream, get_comm_stream)
+            # One plan per depth: a repeated layer gets a plan for every depth it runs.
+            self._build_layer_schedule_plan(mtp.depth_layers(), get_comp_stream, get_comm_stream)
 
         # build post process
         if model.post_process:
@@ -840,6 +841,16 @@ class TransformerModelChunkSchedulePlan(AbstractSchedulePlan):
 
     def register_fsdp_hooks(self, model: torch.nn.Module) -> None:
         """Configure FSDP completion using this chunk's outer model and wrappers."""
+        depth_modules = [
+            plan.layer.mtp_layer if isinstance(plan.layer, LayerScheduleGroup) else plan.layer
+            for plan in self._transformer_layers[self._num_decoder_layers :]
+        ]
+        if len({id(module) for module in depth_modules}) != len(depth_modules):
+            # Each depth's forward would release the shared parameters the next one needs.
+            raise ValueError(
+                "An MTP layer shared across depths does not support FSDP with "
+                "overlap_moe_expert_parallel_comm."
+            )
         self._on_backward_complete = register_fsdp_ep_overlap_schedule_hooks(
             model, self._transformer_layers
         )
