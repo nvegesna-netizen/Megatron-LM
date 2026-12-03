@@ -673,6 +673,36 @@ class TestA2AOverlap:
         apply_flex_backend_kwargs(extra_kwargs, dispatcher_type, flex_backend)
         run_two_chunk_parity([2, 1], extra_kwargs, microbatches=4)
 
+    @pytest.mark.skipif(not is_te_min_version("1.9.0.dev0"), reason="Requires TE >= 1.9.0.dev0")
+    @pytest.mark.parametrize("mtp_layers", [2, 3])
+    @pytest.mark.parametrize("dispatcher_type,flex_backend", get_valid_dispatcher_configs())
+    def test_1f1b_schedule_model_chunk_repeated_mtp_layer(
+        self, mtp_layers, dispatcher_type, flex_backend
+    ):
+        """One shared MTP layer runs every depth through its own layer plan.
+
+        As in MultiTokenPredictionBlock.forward, each depth adds its gradients into the
+        shared layer, over several rebuilt microbatches.
+        """
+        extra_kwargs = {
+            "mtp_num_layers": mtp_layers,
+            "mtp_loss_scaling_factor": 1.1,
+            "mtp_use_repeated_layer": True,
+        }
+        apply_flex_backend_kwargs(extra_kwargs, dispatcher_type, flex_backend)
+
+        def one_plan_per_depth(schedule_plans):
+            for plan in schedule_plans:
+                depth_plans = [
+                    plan.get_layer(i) for i in range(plan._num_decoder_layers, plan.num_layers())
+                ]
+                assert len(depth_plans) == mtp_layers
+                assert len({id(depth_plan.layer) for depth_plan in depth_plans}) == 1
+
+        run_two_chunk_parity(
+            [2, 1], extra_kwargs, microbatches=2, on_plans_built=one_plan_per_depth
+        )
+
     def _run_full_recompute_parity(
         self,
         mtp_layers,

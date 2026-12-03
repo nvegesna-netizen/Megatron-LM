@@ -659,3 +659,27 @@ def test_hybrid_mtp_overlap_matches_eager_outputs_and_gradients(num_depths, mtp_
         _assert_mtp_overlap_matches_eager(model, num_depths)
     finally:
         Utils.destroy_model_parallel()
+
+
+@pytest.mark.parametrize("num_depths", [2, 3])
+@pytest.mark.parametrize("mtp_pattern", ["*E", "E"])
+def test_hybrid_repeated_mtp_overlap_matches_eager_outputs_and_gradients(num_depths, mtp_pattern):
+    """One shared MTP layer gets a schedule group per depth and accumulates every depth's
+    gradients, as MultiTokenPredictionBlock.forward does when it reuses the layer."""
+    if Utils.world_size < 2:
+        pytest.skip("Expert-parallel overlap requires at least two ranks")
+    Utils.initialize_model_parallel(expert_model_parallel_size=2)
+    try:
+        model_parallel_cuda_manual_seed(123)
+        model = HybridModel(
+            config=_mtp_overlap_config(num_depths, mtp_use_repeated_layer=True),
+            vocab_size=128,
+            max_sequence_length=16,
+            hybrid_layer_pattern="[*E]" + f"/{mtp_pattern}" * num_depths,
+            share_embeddings_and_output_weights=True,
+            pg_collection=ProcessGroupCollection.use_mpu_process_groups(),
+        ).cuda()
+        assert len(model.mtp.layers) == 1
+        _assert_mtp_overlap_matches_eager(model, num_depths)
+    finally:
+        Utils.destroy_model_parallel()
